@@ -1,0 +1,7 @@
+.venv/
+.tools/
+.pio/
+.env*
+dist/
+build/
+__pycache__/

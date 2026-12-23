@@ -1,0 +1,4 @@
+fdfca2b662987d76c0c22acee8ef0f07cb57e2e3a54d374cf17409bc14778e07 https://github.com/espressif/esptool/releases/download/v5.7.0/esptool-v5.7.0-linux-aarch64.tar.gz
+f35ac7ab299b1fcdcf2a583ef447705dcc2409c48ecf34178bb30587253b042b https://github.com/espressif/esptool/releases/download/v5.7.0/esptool-v5.7.0-linux-amd64.tar.gz
+91ed98320f1f591ba9c2895bf3b85bdda1a64542447fc314547dbd67cd43623c https://github.com/espressif/esptool/releases/download/v5.7.0/esptool-v5.7.0-macos-arm64.tar.gz
+c97911246149141eab535b3a6dd5367cd3c16ba17098bce27ac6af780708c9e9 https://github.com/espressif/esptool/releases/download/v5.7.0/esptool-v5.7.0-windows-amd64.zip
