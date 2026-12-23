@@ -1,5 +1,6 @@
 #include "config.h"
 #include "cycle.h"
+#include "response.h"
 #include <DallasTemperature.h>
 #include <HTTPClient.h>
 #include <OneWire.h>
@@ -144,31 +145,30 @@ bool captureResponse(HTTPClient &http, int code, Measurement &m) {
   auto &stream = http.getStream();
   int remaining = http.getSize();
   uint32_t start = millis();
+  bool complete = remaining == 0;
   auto next = [&]() -> int {
-    while (remaining && millis() - start < 20000) {
+    while (!complete && millis() - start < 20000) {
       if (stream.available()) {
         int c = stream.read();
-        if (c >= 0 && remaining > 0)
-          --remaining;
+        if (c < 0)
+          continue;
+        if (remaining > 0 && --remaining == 0)
+          complete = true;
         return c;
       }
-      if (!stream.connected())
+      if (!stream.connected()) {
+        complete = remaining < 0;
         break;
+      }
       delay(1);
     }
     return -1;
   };
-  ResponseReader<decltype(next)> reader{next};
-  bool ok = code == 200 && accepted(reader);
-  reader.finish();
-  m.response = reader.preview;
-  for (auto key : {PASS, AUTH})
-    if (cfg.v[key].length())
-      m.response.replace(cfg.v[key], "*");
-  if (reader.truncated)
+  auto reply = parseResponse(next, cfg.v[PASS].c_str(), cfg.v[AUTH].c_str());
+  m.response = !complete && reply.parsed ? "(incomplete response)" : reply.text;
+  if (reply.truncated && complete)
     m.response += " [truncated]";
-  if (!m.response.length())
-    m.response = "(empty)";
+  bool ok = code == 200 && complete && reply.accepted;
   event("Response: " + m.response);
   return ok;
 }

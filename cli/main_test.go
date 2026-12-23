@@ -18,7 +18,7 @@ func TestReply(t *testing.T) {
 	for _, test := range []struct {
 		end    string
 		failed bool
-	}{{"OK", false}, {"ERR Invalid interval", true}} {
+	}{{"OK", false}, {"ERR Invalid INTERVAL", true}} {
 		f := &fake{Reader: strings.NewReader("> # WiFi\r\nINTERVAL=300\r\n# OK\n" + test.end + "\r\n")}
 		var got []string
 		err := exchange(f, "get INTERVAL", func(s string) { got = append(got, s) })
@@ -97,4 +97,71 @@ func TestMonitorStartsWithLast(t *testing.T) {
 			t.Fatal(commands, err)
 		}
 	}
+}
+
+func TestPortSelection(t *testing.T) {
+	want := []string{"/dev/cu.usbmodem1", "/dev/cu.SLAB_USBtoUART", "/dev/cu.wchusbserial2"}
+	ports := macUSBNames(append([]string{"/dev/tty.usbmodem1", "/dev/cu.Bluetooth-Incoming-Port"}, want...))
+	if !reflect.DeepEqual(ports, want) {
+		t.Fatal(ports)
+	}
+	for _, candidates := range [][]string{nil, ports} {
+		if _, err := selectPort(candidates); err == nil {
+			t.Fatal(candidates)
+		}
+	}
+	if port, err := selectPort(ports[:1]); err != nil || port != want[0] {
+		t.Fatal(port, err)
+	}
+}
+
+func TestReadOnlySession(t *testing.T) {
+	const version = "Version: ws_esp/2026-12-24.4\n"
+	const last = "Server: HTTP 400\nResponse: {\"msg\":\"station not found\"}\nDelivered: no\n"
+	const live = "# 12 HTTP 400\n"
+	for _, tc := range []struct{ cmd, commands, output string }{
+		{"info", "info\n", version},
+		{"last", "info\nlast\n", last},
+		{"monitor", "info\nlast\nlog on\n", version + last + live},
+	} {
+		t.Run(tc.cmd, func(t *testing.T) {
+			p := &scriptedPort{}
+			var out strings.Builder
+			if err := session(p, &out, tc.cmd, nil); err != nil {
+				t.Fatal(err)
+			}
+			if p.sent.String() != tc.commands || out.String() != tc.output {
+				t.Fatal(p.sent.String(), out.String())
+			}
+		})
+	}
+}
+
+type scriptedPort struct {
+	sent  strings.Builder
+	reply *strings.Reader
+	live  bool
+}
+
+func (p *scriptedPort) Write(b []byte) (int, error) {
+	switch string(b) {
+	case "info\n":
+		p.reply = strings.NewReader("> Version: ws_esp/2026-12-24.4\r\nOK\r\n")
+	case "last\n":
+		p.reply = strings.NewReader("> Server: HTTP 400\n# 11 RSSI -49\nResponse: {\"msg\":\"station not found\"}\nDelivered: no\nOK\n")
+	case "log on\n":
+		p.reply = strings.NewReader("> OK\n")
+		p.live = true
+	default:
+		return 0, errors.New("unexpected command")
+	}
+	return p.sent.Write(b)
+}
+
+func (p *scriptedPort) Read(b []byte) (int, error) {
+	if p.reply.Len() == 0 && p.live {
+		p.live = false
+		p.reply = strings.NewReader("# 12 HTTP 400\n")
+	}
+	return p.reply.Read(b)
 }

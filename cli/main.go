@@ -175,22 +175,27 @@ func communicate(port, cmd string, settings []string) error {
 		return e
 	}
 	defer p.Close()
+	return session(p, os.Stdout, cmd, settings)
+}
+
+func session(p io.ReadWriter, out io.Writer, cmd string, settings []string) error {
+	var e error
 	if cmd != "info" {
 		version, err := identify(p)
 		if err != nil {
 			return err
 		}
 		if cmd == "monitor" {
-			fmt.Println(version)
+			fmt.Fprintln(out, version)
 		}
 	}
-	send := func(s string) error { return exchange(p, s, func(l string) { fmt.Println(l) }) }
+	send := func(s string) error { return exchange(p, s, func(l string) { fmt.Fprintln(out, l) }) }
 	switch cmd {
 	case "monitor":
 		if e = startMonitor(send); e != nil {
 			return e
 		}
-		_, e = io.Copy(os.Stdout, p)
+		_, e = io.Copy(out, p)
 		return e
 	case "config", "install":
 		if e = send("cancel"); e != nil {
@@ -205,7 +210,7 @@ func communicate(port, cmd string, settings []string) error {
 		if e = send("save"); e != nil {
 			return e
 		}
-		fmt.Println("Configuration saved")
+		fmt.Fprintln(out, "Configuration saved")
 		return nil
 	case "factory-reset":
 		if e = send(cmd); e != nil {
@@ -256,6 +261,31 @@ func flash(port string, erase bool) error {
 	return c.Run()
 }
 
+func macUSBNames(ports []string) []string {
+	var names []string
+	for _, p := range ports {
+		name := strings.ToLower(p)
+		for _, prefix := range []string{"/dev/cu.usb", "/dev/cu.wchusb", "/dev/cu.slab_usb"} {
+			if strings.HasPrefix(name, prefix) {
+				names = append(names, p)
+				break
+			}
+		}
+	}
+	return names
+}
+
+func selectPort(ports []string) (string, error) {
+	switch len(ports) {
+	case 0:
+		return "", errors.New("no USB serial ports found; specify --port manually")
+	case 1:
+		return ports[0], nil
+	default:
+		return "", fmt.Errorf("select --port from %v", ports)
+	}
+}
+
 func run(args []string) error {
 	usage := errors.New("wsesp list|info|last|show|check|config|install|monitor|restart|factory-reset|flash|erase [--port PORT] [--file FILE|--set KEY=value] [--yes]")
 	var rest []string
@@ -282,7 +312,7 @@ func run(args []string) error {
 	}
 	cmd := rest[0]
 	if port == "" || cmd == "list" {
-		ports, e := serial.GetPortsList()
+		ports, e := usbPorts()
 		if e != nil {
 			return e
 		}
@@ -292,10 +322,10 @@ func run(args []string) error {
 			}
 			return nil
 		}
-		if len(ports) != 1 {
-			return fmt.Errorf("select --port from %v", ports)
+		port, e = selectPort(ports)
+		if e != nil {
+			return e
 		}
-		port = ports[0]
 	}
 	var settings []string
 	var e error
