@@ -293,6 +293,7 @@ void setup() {
   output = xSemaphoreCreateMutex();
   if (!bus || !output)
     restart();
+  event("Version: " WS_VERSION);
   esp_task_wdt_init(120, true);
   esp_task_wdt_add(nullptr);
   if (ready &&

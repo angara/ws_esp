@@ -145,20 +145,20 @@ func open(port string) (serial.Port, error) {
 	return p, nil
 }
 
-func identify(p io.ReadWriter) error {
-	identified := false
+func identify(p io.ReadWriter) (string, error) {
+	var version string
 	err := exchange(p, "info", func(s string) {
 		if strings.HasPrefix(s, "Version: ws_esp/") {
-			identified = true
+			version = s
 		}
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
-	if !identified {
-		return errors.New("expected ws_esp firmware")
+	if version == "" {
+		return "", errors.New("expected ws_esp firmware")
 	}
-	return nil
+	return version, nil
 }
 
 func communicate(port, cmd string, settings []string) error {
@@ -168,8 +168,12 @@ func communicate(port, cmd string, settings []string) error {
 	}
 	defer p.Close()
 	if cmd != "info" {
-		if e = identify(p); e != nil {
-			return e
+		version, err := identify(p)
+		if err != nil {
+			return err
+		}
+		if cmd == "monitor" {
+			fmt.Println(version)
 		}
 	}
 	send := func(s string) error { return exchange(p, s, func(l string) { fmt.Println(l) }) }

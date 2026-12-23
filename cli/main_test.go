@@ -56,9 +56,13 @@ func TestDetection(t *testing.T) {
 }
 
 func TestIdentify(t *testing.T) {
-	for body, valid := range map[string]bool{"OK\n": false, "Version: other\nOK\n": false, "> Version: ws_esp/2026-12-23.1\r\nOK\r\n": true} {
+	for body, valid := range map[string]bool{"OK\n": false, "Version: other\nOK\n": false, "# 0 Version: ws_esp/old\n> Version: ws_esp/2026-12-23.1\r\nBoard: esp32\nOK\r\n": true} {
 		f := &fake{Reader: strings.NewReader(body)}
-		if (identify(f) == nil) != valid || f.sent.String() != "info\n" {
+		version, err := identify(f)
+		if valid && version != "Version: ws_esp/2026-12-23.1" {
+			t.Fatal(version)
+		}
+		if (err == nil) != valid || f.sent.String() != "info\n" {
 			t.Fatal(body)
 		}
 	}
