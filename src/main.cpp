@@ -105,12 +105,81 @@ String encode(String s) {
   }
   return out;
 }
-bool request(bool probe, float t) {
+struct Measurement {
+  uint64_t measured = 0, next = 0;
+  float temperature = NAN;
+  int rssi = 0;
+  bool connected = false, delivered = false;
+  unsigned failures = 0;
+  String status = "Not attempted", response;
+};
+Measurement last;
+
+void showLast() {
+  xSemaphoreTake(output, portMAX_DELAY);
+  Measurement m = last;
+  xSemaphoreGive(output);
+  if (!m.measured) {
+    line("No measurements yet");
+    return;
+  }
+  uint64_t now = secondsUp();
+  line("Measured: " + String((unsigned long)(now - m.measured)) + " s ago");
+  line(isnan(m.temperature)
+           ? String("Sensor: read_t")
+           : "Temperature: " + String(m.temperature, 4) + " C");
+  line(m.connected ? "RSSI: " + String(m.rssi) + " dBm"
+                   : String("WiFi: disconnected"));
+  line("Server: " + m.status);
+  if (m.response.length())
+    line("Response: " + m.response);
+  line(m.delivered ? "Delivered: yes" : "Delivered: no");
+  if (m.failures)
+    line("Failures: " + String(m.failures) + "/" + cfg.v[LIMIT]);
+  line("Next measurement: " +
+       String((unsigned long)(m.next > now ? m.next - now : 0)) + " s");
+}
+
+bool captureResponse(HTTPClient &http, int code, Measurement &m) {
+  auto &stream = http.getStream();
+  int remaining = http.getSize();
+  uint32_t start = millis();
+  auto next = [&]() -> int {
+    while (remaining && millis() - start < 20000) {
+      if (stream.available()) {
+        int c = stream.read();
+        if (c >= 0 && remaining > 0)
+          --remaining;
+        return c;
+      }
+      if (!stream.connected())
+        break;
+      delay(1);
+    }
+    return -1;
+  };
+  ResponseReader<decltype(next)> reader{next};
+  bool ok = code == 200 && accepted(reader);
+  reader.finish();
+  m.response = reader.preview;
+  for (auto key : {PASS, AUTH})
+    if (cfg.v[key].length())
+      m.response.replace(cfg.v[key], "*");
+  if (reader.truncated)
+    m.response += " [truncated]";
+  if (!m.response.length())
+    m.response = "(empty)";
+  event("Response: " + m.response);
+  return ok;
+}
+
+bool request(float t, Measurement *measurement = nullptr) {
+  bool probe = !measurement;
   String url = cfg.v[URL];
   if (!probe) {
     url += "?hwid=" + encode(hwid) +
            "&uptime=" + String((unsigned long)secondsUp());
-    url += "&rssi=" + String(WiFi.RSSI()) + "&ver=" + encode(WS_VERSION) +
+    url += "&rssi=" + String(measurement->rssi) + "&ver=" + encode(WS_VERSION) +
            "&boot=" + boot;
     url += isnan(t) ? String("&err=read_t") : "&t=" + String(t, 4);
   }
@@ -124,22 +193,26 @@ bool request(bool probe, float t) {
   http.setTimeout(20000);
   WiFiClient &client =
       url.startsWith("https:") ? static_cast<WiFiClient &>(tls) : plain;
-  if (!http.begin(client, url))
+  if (!http.begin(client, url)) {
+    if (measurement) {
+      measurement->status = "HTTP initialization failed";
+      event(measurement->status);
+    }
     return false;
+  }
   if (!probe && cfg.v[USER].length())
     http.setAuthorization(cfg.v[USER].c_str(), cfg.v[AUTH].c_str());
   int code = http.GET();
-  String status = "HTTP " + String(code);
+  String status =
+      code > 0 ? "HTTP " + String(code) : "Transport error " + String(code);
+  bool ok = code > 0;
   if (probe)
     line("Server: " + status);
-  else
+  else {
+    measurement->status = status;
     event(status);
-  bool ok = code == 200;
-  if (probe)
-    ok = code > 0;
-  else if (ok) {
-    ok = accepted(http.getStream());
-    if (!ok)
+    ok = ok && captureResponse(http, code, *measurement);
+    if (code == 200 && !ok)
       event("Invalid response or server error");
   }
   http.end();
@@ -163,20 +236,30 @@ void cycleTask(void *) {
     next = secondsUp() + cfg.num(PERIOD);
     blink(1);
     float t = temperature();
+    Measurement m;
+    m.measured = secondsUp();
+    m.next = next;
+    m.temperature = t;
     if (isnan(t)) {
       event("read_t");
       blink(3);
     } else
       event("Temperature " + String(t, 4));
-    bool connected = wifi();
-    if (connected)
-      event("RSSI " + String(WiFi.RSSI()));
-    else
+    m.connected = wifi();
+    if (m.connected) {
+      m.rssi = WiFi.RSSI();
+      event("RSSI " + String(m.rssi));
+    } else
       event("WiFi timeout");
-    bool sent = connected && request(false, t);
+    bool sent = m.connected && request(t, &m);
     if (!sent)
       blink(4);
     bool reset = cycles.record(!isnan(t), sent, cfg.num(LIMIT));
+    m.delivered = sent && !isnan(t);
+    m.failures = cycles.failures;
+    xSemaphoreTake(output, portMAX_DELAY);
+    last = m;
+    xSemaphoreGive(output);
     if (!cycles.failures)
       blink(2);
     else {
@@ -200,10 +283,13 @@ String command(String cmd) {
   bool confirmed = confirmReset && cmd == "yes";
   confirmReset = false;
   if (cmd == "help")
-    line("info show get KEY set KEY=value save cancel temp check log on/off "
+    line("info last show get KEY set KEY=value save cancel temp check log "
+         "on/off "
          "restart factory-reset");
   else if (cmd == "info")
     info();
+  else if (cmd == "last")
+    showLast();
   else if (cmd == "show" || cmd.startsWith("get ") || cmd.startsWith("set ")) {
     bool set = cmd.startsWith("set ");
     int pos = cmd.indexOf('=');
@@ -259,7 +345,7 @@ String command(String cmd) {
       if (wifi()) {
         line("WiFi: " + WiFi.localIP().toString() + " RSSI " +
              String(WiFi.RSSI()));
-        ok = request(true, t) && ok;
+        ok = request(t) && ok;
       } else {
         line("WiFi: disconnected");
         ok = false;

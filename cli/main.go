@@ -102,7 +102,7 @@ func exchange(p io.ReadWriter, cmd string, printLine func(string)) error {
 		}
 		for _, c := range b[:n] {
 			if c != '\n' {
-				if len(line) < 1024 {
+				if len(line) < 1152 {
 					line += string([]byte{c})
 				}
 				continue
@@ -161,6 +161,14 @@ func identify(p io.ReadWriter) (string, error) {
 	return version, nil
 }
 
+func startMonitor(send func(string) error) error {
+	// Older firmware only supports live events.
+	if err := send("last"); err != nil && err.Error() != "ERR Unknown command" {
+		return err
+	}
+	return send("log on")
+}
+
 func communicate(port, cmd string, settings []string) error {
 	p, e := open(port)
 	if e != nil {
@@ -179,7 +187,7 @@ func communicate(port, cmd string, settings []string) error {
 	send := func(s string) error { return exchange(p, s, func(l string) { fmt.Println(l) }) }
 	switch cmd {
 	case "monitor":
-		if e = send("log on"); e != nil {
+		if e = startMonitor(send); e != nil {
 			return e
 		}
 		_, e = io.Copy(os.Stdout, p)
@@ -249,7 +257,7 @@ func flash(port string, erase bool) error {
 }
 
 func run(args []string) error {
-	usage := errors.New("wsesp list|info|show|check|config|install|monitor|restart|factory-reset|flash|erase [--port PORT] [--file FILE|--set KEY=value] [--yes]")
+	usage := errors.New("wsesp list|info|last|show|check|config|install|monitor|restart|factory-reset|flash|erase [--port PORT] [--file FILE|--set KEY=value] [--yes]")
 	var rest []string
 	port := ""
 	yes := false
@@ -315,7 +323,7 @@ func run(args []string) error {
 			return e
 		}
 		time.Sleep(2 * time.Second)
-	case "info", "show", "check", "restart", "monitor", "config":
+	case "info", "last", "show", "check", "restart", "monitor", "config":
 	default:
 		return usage
 	}

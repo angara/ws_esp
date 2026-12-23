@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"reflect"
 	"strings"
@@ -64,6 +65,36 @@ func TestIdentify(t *testing.T) {
 		}
 		if (err == nil) != valid || f.sent.String() != "info\n" {
 			t.Fatal(body)
+		}
+	}
+}
+
+func TestLastResponse(t *testing.T) {
+	want := "Response: " + strings.Repeat("x", 1024) + " [truncated]"
+	f := &fake{Reader: strings.NewReader("> " + want + "\r\n# 12 HTTP 200\nOK\n")}
+	var got []string
+	err := exchange(f, "last", func(s string) { got = append(got, s) })
+	if err != nil || f.sent.String() != "last\n" || !reflect.DeepEqual(got, []string{want}) {
+		t.Fatal(got, err)
+	}
+}
+
+func TestMonitorStartsWithLast(t *testing.T) {
+	for _, reply := range []error{nil, errors.New("ERR Unknown command"), errors.New("device timeout")} {
+		var commands []string
+		err := startMonitor(func(cmd string) error {
+			commands = append(commands, cmd)
+			if cmd == "last" {
+				return reply
+			}
+			return nil
+		})
+		if reply != nil && reply.Error() == "device timeout" {
+			if err != reply || len(commands) != 1 {
+				t.Fatal(commands, err)
+			}
+		} else if err != nil || !reflect.DeepEqual(commands, []string{"last", "log on"}) {
+			t.Fatal(commands, err)
 		}
 	}
 }

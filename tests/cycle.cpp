@@ -12,6 +12,26 @@ int main() {
     std::istringstream input(s);
     assert(!accepted(input));
   }
+  auto checkPreview = [](std::string body, std::string expected, bool ok,
+                         bool truncated) {
+    std::istringstream input(body);
+    auto next = [&]() { return input.get(); };
+    ResponseReader<decltype(next)> reader(next);
+    assert(accepted(reader) == ok);
+    reader.finish();
+    assert(reader.preview == expected);
+    assert(reader.truncated == truncated);
+  };
+  checkPreview("", "", false, false);
+  checkPreview("{}\r\n", "{}  ", true, false);
+  checkPreview("bad\nOK\n", "bad OK ", false, false);
+  checkPreview("{}" + std::string(1022, ' '), "{}" + std::string(1022, ' '),
+               true, false);
+  std::string prefix = "{" + std::string(1023, ' ');
+  checkPreview(prefix + R"("err":["rejected"]})", prefix, false, true);
+  checkPreview(prefix + R"("err":[]})", prefix, true, true);
+  std::string bytes(1023, 'x');
+  checkPreview(bytes + "\xc2\xb0", bytes, false, true);
   Cycles cycles;
   assert(!cycles.record(false, false, 5));
   assert(cycles.failures == 1);
