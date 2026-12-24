@@ -55,6 +55,18 @@ def package(path):
     print(shutil.make_archive('dist/'+name, 'zip' if suffix else 'gztar', 'build', name))
 
 
+def clean_output():
+    for folder in Path('build').glob('ws_esp-*'):
+        if folder.is_dir():
+            shutil.rmtree(folder)
+        else:
+            folder.unlink()
+    for pattern in ('ws_esp-*.tar.gz', 'ws_esp-*.zip'):
+        for archive in Path('dist').glob(pattern):
+            archive.unlink()
+
+
 if __name__ == '__main__':
+    clean_output()
     for asset in assets():
         package(asset)
