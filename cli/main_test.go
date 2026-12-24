@@ -165,3 +165,20 @@ func (p *scriptedPort) Read(b []byte) (int, error) {
 	}
 	return p.reply.Read(b)
 }
+
+func TestUsage(t *testing.T) {
+	for _, word := range []string{"Usage:", "install --file PATH", "config --set KEY=VALUE",
+		"list", "info", "flash", "show", "check", "last", "monitor", "restart",
+		"factory-reset", "erase", "--port PORT", "--file PATH", "--set K=V",
+		"--yes", "--help"} {
+		if !strings.Contains(usageText, word) {
+			t.Errorf("usage is missing %q", word)
+		}
+	}
+	for _, args := range [][]string{{"unknown"}, {"last", "extra"}, {"install"}, {"--bogus"}} {
+		err := run(args)
+		if err == nil || !strings.Contains(err.Error(), "Usage:") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}

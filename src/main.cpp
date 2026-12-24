@@ -1,6 +1,7 @@
 #include "config.h"
 #include "cycle.h"
 #include "response.h"
+#include "sensor.h"
 #include <DallasTemperature.h>
 #include <HTTPClient.h>
 #include <OneWire.h>
@@ -64,23 +65,43 @@ void blink(int n) {
     delay(120);
   }
 }
-float temperature() {
+SensorReading temperature() {
   OneWire wire(cfg.num(PIN));
   DallasTemperature ds(&wire);
+  SensorReading result;
   for (int i = 0; i < 3; i++) {
     if (i)
       delay(2000);
     ds.begin();
     DeviceAddress addr;
-    if (!ds.getAddress(addr, 0) || addr[0] != 0x28)
+    if (!ds.getAddress(addr, 0)) {
+      result = {NAN, SensorError::NoDevice, 0};
       continue;
-    if (!ds.requestTemperaturesByAddress(addr))
+    }
+    if (addr[0] != 0x28) {
+      result = {NAN, SensorError::WrongFamily, addr[0]};
       continue;
+    }
+    if (!ds.requestTemperaturesByAddress(addr)) {
+      result = {NAN, SensorError::NoResponse, addr[0]};
+      continue;
+    }
     float t = ds.getTempC(addr);
-    if (t >= -55 && t <= 125 && t != 85)
-      return t;
+    if (t == DEVICE_DISCONNECTED_C || isnan(t)) {
+      result = {t, SensorError::Disconnected, addr[0]};
+      continue;
+    }
+    if (t == 85) {
+      result = {t, SensorError::PowerOn, addr[0]};
+      continue;
+    }
+    if (t < -55 || t > 125) {
+      result = {t, SensorError::OutOfRange, addr[0]};
+      continue;
+    }
+    return {t, SensorError::None, addr[0]};
   }
-  return NAN;
+  return result;
 }
 bool wifi() {
   if (WiFi.status() == WL_CONNECTED)
@@ -109,6 +130,7 @@ String encode(String s) {
 struct Measurement {
   uint64_t measured = 0, next = 0;
   float temperature = NAN;
+  String sensor;
   int rssi = 0;
   bool connected = false, delivered = false;
   unsigned failures = 0;
@@ -127,7 +149,7 @@ void showLast() {
   uint64_t now = secondsUp();
   line("Measured: " + String((unsigned long)(now - m.measured)) + " s ago");
   line(isnan(m.temperature)
-           ? String("Sensor: read_t")
+           ? "Sensor: " + (m.sensor.length() ? m.sensor : String("read error"))
            : "Temperature: " + String(m.temperature, 4) + " C");
   line(m.connected ? "RSSI: " + String(m.rssi) + " dBm"
                    : String("WiFi: disconnected"));
@@ -235,13 +257,17 @@ void cycleTask(void *) {
     }
     next = secondsUp() + cfg.num(PERIOD);
     blink(1);
-    float t = temperature();
+    SensorReading reading = temperature();
+    float t = reading.ok() ? reading.value : NAN;
     Measurement m;
     m.measured = secondsUp();
     m.next = next;
     m.temperature = t;
-    if (isnan(t)) {
-      event("read_t");
+    if (!reading.ok()) {
+      char reason[80];
+      formatSensorError(reading, reason, sizeof(reason));
+      m.sensor = reason;
+      event("Sensor: " + m.sensor);
       blink(3);
     } else
       event("Temperature " + String(t, 4));
@@ -337,9 +363,16 @@ String command(String cmd) {
     if (xSemaphoreTake(bus, pdMS_TO_TICKS(70000)) != pdTRUE)
       return "ERR Busy";
     esp_task_wdt_reset();
-    float t = temperature();
-    bool ok = !isnan(t);
-    line(ok ? "Temperature: " + String(t, 4) + " C" : String("Sensor: read_t"));
+    SensorReading reading = temperature();
+    float t = reading.ok() ? reading.value : NAN;
+    bool ok = reading.ok();
+    if (ok)
+      line("Temperature: " + String(t, 4) + " C");
+    else {
+      char reason[80];
+      formatSensorError(reading, reason, sizeof(reason));
+      line("Sensor: " + String(reason));
+    }
     if (cmd == "check") {
       info();
       if (wifi()) {

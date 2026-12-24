@@ -286,8 +286,53 @@ func selectPort(ports []string) (string, error) {
 	}
 }
 
+const usageText = `Usage:
+  wsesp <command> [options]
+
+Commands:
+  list                    List candidate USB serial ports
+  info                    Show device version, board, HWID, uptime and boot reason
+  flash                   Flash firmware for the detected chip
+  install --file PATH     Flash firmware, apply settings and run diagnostics
+  config                  Configure settings interactively
+  config --file PATH      Apply settings from file
+  config --set KEY=VALUE  Change one setting, keeping the others
+  show                    Show settings with passwords masked
+  check                   Check sensor, Wi-Fi and server without sending a reading
+  last                    Show the last completed measurement cycle
+  monitor                 Show the last cycle and live device log
+  restart                 Restart the device
+  factory-reset           Reset settings (asks for confirmation)
+  erase                   Erase the whole flash (asks for confirmation)
+
+Options:
+  --port PORT   Serial port; selected automatically when exactly one USB port is found
+  --file PATH   Settings file for config or install
+  --set K=V     One setting for config; passwords are not allowed
+  --yes         Skip confirmation for factory-reset and erase
+  -h, --help    Show this help
+
+Settings file:
+  One KEY=VALUE per line. Blank lines and lines starting with # are ignored.
+  Omitted keys keep their current values; KEY= clears an optional field.
+  Passwords are entered interactively or through --file.
+
+Examples:
+  wsesp list
+  wsesp install --port /dev/ttyUSB0 --file .env
+  wsesp config --set INTERVAL=600
+  wsesp last --port COM3
+  wsesp monitor`
+
+func usageError(message string) error {
+	return errors.New(message + "\n\n" + usageText)
+}
+
 func run(args []string) error {
-	usage := errors.New("wsesp list|info|last|show|check|config|install|monitor|restart|factory-reset|flash|erase [--port PORT] [--file FILE|--set KEY=value] [--yes]")
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		fmt.Println(usageText)
+		return nil
+	}
 	var rest []string
 	port := ""
 	yes := false
@@ -297,20 +342,35 @@ func run(args []string) error {
 		switch a {
 		case "--port":
 			if len(args) == 0 {
-				return usage
+				return usageError("option --port requires a value")
 			}
 			port = args[0]
 			args = args[1:]
 		case "--yes":
 			yes = true
 		default:
+			if strings.HasPrefix(a, "-") && len(rest) == 0 {
+				return usageError("unknown option: " + a)
+			}
 			rest = append(rest, a)
 		}
 	}
 	if len(rest) == 0 {
-		return usage
+		return usageError("expected command")
 	}
 	cmd := rest[0]
+	switch cmd {
+	case "list", "info", "last", "show", "check", "config", "install",
+		"monitor", "restart", "factory-reset", "flash", "erase":
+	default:
+		return usageError("unknown command: " + cmd)
+	}
+	if cmd == "install" && (len(rest) != 3 || rest[1] != "--file") {
+		return usageError("install requires --file PATH")
+	}
+	if cmd != "install" && cmd != "config" && len(rest) != 1 {
+		return usageError("unexpected arguments for " + cmd)
+	}
 	if port == "" || cmd == "list" {
 		ports, e := usbPorts()
 		if e != nil {
@@ -330,15 +390,10 @@ func run(args []string) error {
 	var settings []string
 	var e error
 	if cmd == "install" || cmd == "config" {
-		if cmd == "install" && (len(rest) != 3 || rest[1] != "--file") {
-			return usage
-		}
 		settings, e = config(rest[1:])
 		if e != nil {
 			return e
 		}
-	} else if len(rest) != 1 {
-		return usage
 	}
 	switch cmd {
 	case "factory-reset", "erase":
@@ -355,7 +410,7 @@ func run(args []string) error {
 		time.Sleep(2 * time.Second)
 	case "info", "last", "show", "check", "restart", "monitor", "config":
 	default:
-		return usage
+		return usageError("unknown command: " + cmd)
 	}
 	if e = communicate(port, cmd, settings); e != nil {
 		return e
